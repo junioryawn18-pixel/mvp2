@@ -45,6 +45,10 @@ pytest
 ruff check app tests
 ```
 
+## Continuous integration
+
+The GitHub Actions workflow runs the backend lint and test suite, then installs frontend dependencies from the lockfile and builds the production bundle on pull requests and pushes to `main`.
+
 ## API
 
 - `GET /api/health` — liveness check
