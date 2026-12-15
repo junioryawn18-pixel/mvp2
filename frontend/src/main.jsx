@@ -21,6 +21,34 @@ function Field({ label, children }) {
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 
+function statusClass(status) {
+  if (status === "UNABLE TO ASSESS" || status === "UNKNOWN") return "unknown";
+  if (status === "NO-GO") return "nogo";
+  return status.toLowerCase();
+}
+
+function formatValue(value, item) {
+  if (value == null) return "Unknown";
+  if (item === "Ceiling" && value === "none") return "No ceiling reported";
+  if (item === "Visibility") return `${value} SM`;
+  if (item === "Ceiling") return `${value} ft`;
+  if (item === "METAR freshness") return `${value} min old`;
+  return `${value} kt`;
+}
+
+async function responseError(response, fallback) {
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    return fallback;
+  }
+  if (Array.isArray(data.detail)) {
+    return data.detail.map(item => `${item.loc?.slice(-1)[0] || "Input"}: ${item.msg}`).join("; ");
+  }
+  return data.detail || fallback;
+}
+
 function App() {
   const [profile, setProfile] = useState(EMPTY_PROFILE);
   const [departure, setDeparture] = useState("KORD");
@@ -29,16 +57,24 @@ function App() {
   const [briefing, setBriefing] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [page, setPage] = useState("briefing");
 
   useEffect(() => {
-    fetch("/api/profile").then(r => r.ok ? r.json() : null).then(data => data && setProfile(data)).catch(() => {});
+    fetch("/api/profile")
+      .then(async response => {
+        if (!response.ok) throw new Error(await responseError(response, "Could not load your profile"));
+        return response.json();
+      })
+      .then(setProfile)
+      .catch(err => setError(err.message));
   }, []);
 
   async function runBriefing(event) {
     event?.preventDefault();
     setLoading(true);
     setError("");
+    setNotice("");
     setBriefing(null);
     try {
       const response = await fetch("/api/briefing", {
@@ -46,8 +82,8 @@ function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ departure, destination, ...options })
       });
+      if (!response.ok) throw new Error(await responseError(response, "Could not complete the briefing"));
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Could not complete the briefing");
       setBriefing(data);
     } catch (err) {
       setError(err.message);
@@ -59,14 +95,16 @@ function App() {
   async function saveProfile(event) {
     event.preventDefault();
     setError("");
+    setNotice("");
     try {
       const response = await fetch("/api/profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(profile)
       });
-      if (!response.ok) throw new Error("Could not save settings");
+      if (!response.ok) throw new Error(await responseError(response, "Could not save settings"));
       setProfile(await response.json());
+      setNotice("Settings saved.");
       setPage("briefing");
     } catch (err) {
       setError(err.message);
@@ -84,6 +122,8 @@ function App() {
       </header>
 
       <main>
+        {error && <div className="alert" role="alert">{error}</div>}
+        {notice && <div className="notice" role="status">{notice}</div>}
         {page === "briefing" ? (
           <>
             <section className="hero">
@@ -118,7 +158,6 @@ function App() {
               </div>
             </form>
 
-            {error && <div className="alert" role="alert">{error}</div>}
             {loading && <div className="loading" role="status">Retrieving current weather and checking limits…</div>}
             {!briefing && !loading && (
               <section className="empty">
@@ -129,7 +168,7 @@ function App() {
             )}
             {briefing && (
               <div className="results">
-                <section className={`verdict ${briefing.verdict.toLowerCase().replace("-", "")}`}>
+                <section className={`verdict ${statusClass(briefing.verdict)}`} aria-live="polite">
                   <span className="verdict-label">Verdict</span>
                   <strong>{briefing.verdict}</strong>
                   <div className="verdict-copy">
@@ -152,7 +191,14 @@ function App() {
                       <article key={item.item} className="currency-item">
                         <span className={`status-dot ${item.status.toLowerCase().replace(" ", "-")}`}></span>
                         <div><strong>{item.item}</strong><p>{item.reason}</p></div>
-                        {item.expiry && <time>{item.expiry}</time>}
+                        {item.expiry && (
+                          <time>
+                            {item.expiry}
+                            {item.days_remaining < 0
+                              ? ` · ${Math.abs(item.days_remaining)} days overdue`
+                              : ` · ${item.days_remaining} days remaining`}
+                          </time>
+                        )}
                       </article>
                     ))}
                   </div>
@@ -174,20 +220,68 @@ function AirportCard({ airport }) {
   const decoded = airport.decoded || {};
   return (
     <article className="airport-card">
-      <div className="card-head"><div><p>Airport</p><h2>{airport.airport}</h2></div>{decoded.flight_category && <span className={`category ${decoded.flight_category.toLowerCase()}`}>{decoded.flight_category}</span>}</div>
+      <div className="card-head"><div><p>Airport</p><h2>{airport.airport}</h2></div><div className="card-badges">{decoded.flight_category && <span className={`category ${statusClass(decoded.flight_category)}`}>{decoded.flight_category}</span>}<span className={`table-status ${statusClass(airport.status)}`}>{airport.status}</span></div></div>
       {airport.note && <p className="card-note">{airport.note}</p>}
       <div className="weather-summary">
         <span><small>Visibility</small><strong>{decoded.visibility == null ? "Unknown" : `${decoded.visibility} SM`}</strong></span>
-        <span><small>Ceiling</small><strong>{decoded.ceiling == null ? "Unknown" : `${decoded.ceiling} ft`}</strong></span>
+        <span><small>Ceiling</small><strong>{decoded.ceiling != null ? `${decoded.ceiling} ft` : decoded.ceiling_known ? "None reported" : "Unknown"}</strong></span>
         <span><small>Wind</small><strong>{decoded.wind_direction == null ? "VRB" : decoded.wind_direction}° / {decoded.wind_speed ?? "—"} kt</strong></span>
       </div>
+      {decoded.observation_time && <p className="observation-time">Observed {new Date(decoded.observation_time).toLocaleString()}</p>}
       <h3>Weather checks</h3>
-      <table><tbody>{airport.checks.map(check => (
-        <tr key={check.item}><td>{check.item}</td><td>{check.actual == null ? "Unknown" : check.actual}</td><td><span className={`table-status ${check.status.toLowerCase().replace("-", "")}`}>{check.status}</span></td></tr>
-      ))}</tbody></table>
+      <CheckTable checks={airport.checks} />
       <details><summary>Raw METAR</summary><code>{airport.raw_metar || "No observation returned"}</code></details>
-      <details><summary>TAF periods</summary><code>{airport.raw_taf || "No TAF returned"}</code></details>
+      <details className="taf-details">
+        <summary>TAF forecast periods ({airport.taf_periods?.length || 0} overlapping)</summary>
+        {!airport.taf_periods?.length && <p>{airport.raw_taf ? "No parsable period overlaps this forecast window." : "No TAF returned."}</p>}
+        {airport.taf_periods?.map((period, index) => (
+          <section className="taf-period" key={`${period.type}-${period.start}-${index}`}>
+            <div className="taf-period-head">
+              <strong>{period.type}</strong>
+              <span className={`table-status ${statusClass(period.status)}`}>{period.status}</span>
+            </div>
+            <time>{new Date(period.start).toLocaleString()} – {new Date(period.end).toLocaleString()}</time>
+            <p className="taf-raw">{period.raw || "Prevailing conditions carried forward."}</p>
+            {period.reasons?.length > 0 && <ul>{period.reasons.map((reason, reasonIndex) => <li key={reasonIndex}>{reason}</li>)}</ul>}
+            <CheckTable checks={period.checks} />
+          </section>
+        ))}
+        <details><summary>Raw TAF</summary><code>{airport.raw_taf || "No TAF returned"}</code></details>
+      </details>
     </article>
+  );
+}
+
+function CheckTable({ checks }) {
+  if (!checks?.length) return <p>No measurable checks returned.</p>;
+  return (
+    <div className="table-scroll">
+      <table>
+        <thead><tr><th scope="col">Check</th><th scope="col">Actual / limit</th><th scope="col">Status</th></tr></thead>
+        <tbody>{checks.map((check, index) => {
+          const actual = check.item === "Ceiling" && check.actual == null && check.status === "GO"
+            ? "None reported"
+            : formatValue(check.actual, check.item);
+          const limit = check.limit == null
+            ? "—"
+            : check.item === "Ceiling" ? `${check.limit} ft`
+              : check.item === "Visibility" ? `${check.limit} SM`
+                : check.item === "METAR freshness" ? `${check.limit} min`
+                  : `${check.limit} kt`;
+          return (
+            <tr key={`${check.item}-${index}`}>
+              <td>
+                {check.item}
+                {check.reason && <small className="check-reason">{check.reason}</small>}
+                {check.note && <small className="check-note">{check.note}</small>}
+              </td>
+              <td>{actual} / {limit}</td>
+              <td><span className={`table-status ${statusClass(check.status)}`}>{check.status}</span></td>
+            </tr>
+          );
+        })}</tbody>
+      </table>
+    </div>
   );
 }
 

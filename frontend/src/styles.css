@@ -8,6 +8,10 @@
 body { margin: 0; min-width: 360px; }
 button, input, select { font: inherit; }
 button { cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+  outline: 3px solid #176a9b;
+  outline-offset: 3px;
+}
 .app-shell { min-height: 100vh; display: flex; flex-direction: column; }
 header { height: 72px; display: flex; align-items: center; justify-content: space-between; padding: 0 48px; background: #fff; border-bottom: 1px solid #dde5df; }
 .brand { border: 0; background: none; font-weight: 900; letter-spacing: .16em; color: #164d38; font-size: 18px; }
@@ -35,6 +39,7 @@ h1 { margin: 0; font-family: Georgia, serif; font-size: clamp(38px, 6vw, 64px); 
 .empty p { margin: 0; }
 .loading { padding: 32px; text-align: center; color: #66716b; }
 .alert { margin: 16px 0; border-left: 4px solid #a13d35; background: #fff4f2; padding: 14px 16px; color: #7c3028; }
+.notice { margin: 16px 0; border-left: 4px solid #276a50; background: #edf7ef; padding: 14px 16px; color: #164d38; }
 .results { margin-top: 24px; display: grid; gap: 16px; }
 .verdict { min-height: 148px; border-radius: 14px; padding: 24px; display: grid; grid-template-columns: 200px 1fr; grid-template-rows: auto 1fr; background: #edf4ef; border: 1px solid #a9c1b4; }
 .verdict.go { background: #edf7ef; border-color: #76a883; }
@@ -51,6 +56,7 @@ h1 { margin: 0; font-family: Georgia, serif; font-size: clamp(38px, 6vw, 64px); 
 .airport-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .airport-card, .currency-panel, .settings-card { background: #fff; border: 1px solid #dde5df; border-radius: 12px; padding: 20px; }
 .card-head { display: flex; justify-content: space-between; align-items: start; }
+.card-badges { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 10px; }
 .card-head p { margin: 0; color: #66716b; font-size: 12px; text-transform: uppercase; }
 .card-head h2 { margin: 2px 0 0; font-size: 28px; }
 .category { border-radius: 999px; background: #e6eee9; padding: 8px 12px; font-size: 12px; font-weight: 900; }
@@ -61,20 +67,31 @@ h1 { margin: 0; font-family: Georgia, serif; font-size: clamp(38px, 6vw, 64px); 
 .weather-summary { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid #edf0ed; border-bottom: 1px solid #edf0ed; margin: 16px 0; }
 .weather-summary span { display: flex; flex-direction: column; padding: 12px 8px; }
 .weather-summary small { color: #77837d; }
+.observation-time { margin: -8px 0 16px; color: #66716b; font-size: 12px; }
 .airport-card h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; }
+.table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
+th { padding: 8px 4px; border-bottom: 1px solid #dfe6e1; text-align: left; color: #66716b; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
 td { padding: 9px 4px; border-bottom: 1px solid #edf0ed; }
 td:first-child { font-weight: 700; }
 td:last-child { text-align: right; }
 .table-status { font-size: 11px; font-weight: 900; }
+.check-note, .check-reason { display: block; margin-top: 3px; color: #66716b; font-size: 11px; font-weight: 400; }
+.check-reason { color: #7c3028; }
 .go { color: #24613a; } .marginal { color: #87681c; } .nogo { color: #8a3a33; } .unknown { color: #526978; }
 details { margin-top: 10px; border-top: 1px solid #edf0ed; padding-top: 10px; }
 summary { cursor: pointer; font-weight: 700; }
 code { display: block; margin-top: 8px; overflow-wrap: anywhere; color: #536159; }
+.taf-period { margin-top: 12px; padding: 12px; border: 1px solid #edf0ed; border-radius: 8px; }
+.taf-period-head { display: flex; justify-content: space-between; gap: 10px; }
+.taf-period time { display: block; margin-top: 5px; color: #66716b; font-size: 12px; }
+.taf-raw { overflow-wrap: anywhere; color: #536159; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; }
+.taf-period ul { padding-left: 18px; font-size: 13px; }
 .currency-panel h2 { margin-top: 0; }
 .currency-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .currency-item { display: grid; grid-template-columns: 12px 1fr auto; gap: 10px; align-items: start; border: 1px solid #edf0ed; border-radius: 8px; padding: 12px; }
 .currency-item p { margin: 3px 0 0; color: #66716b; font-size: 13px; }
+.currency-item time { max-width: 180px; color: #66716b; font-size: 12px; text-align: right; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; background: #9baebc; }
 .status-dot.current { background: #57a36c; } .status-dot.expired { background: #b95a50; } .status-dot.due-soon { background: #c59b35; }
 .settings-head { display: flex; justify-content: space-between; align-items: end; margin-bottom: 20px; }
@@ -91,6 +108,8 @@ footer { border-top: 1px solid #dde5df; background: #fff; padding: 14px 48px; te
   .option-row { grid-template-columns: 1fr 1fr; }
   .option-row .primary { width: 100%; grid-column: 1 / -1; }
   .airport-grid, .currency-grid, .form-grid { grid-template-columns: 1fr; }
+  .currency-item { grid-template-columns: 12px 1fr; }
+  .currency-item time { grid-column: 2; }
   .verdict { grid-template-columns: 1fr; grid-template-rows: auto auto auto; }
   .verdict strong { grid-row: 2; }
   .verdict-copy { grid-column: 1; grid-row: 3; margin-top: 12px; }
