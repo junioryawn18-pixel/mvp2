@@ -3,6 +3,9 @@ services:
     build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg://cleared:cleared@db:5432/cleared
+      OURAIRPORTS_RUNWAYS_CSV: /data/runways.csv
+    volumes:
+      - ./data:/data:ro
     depends_on:
       db:
         condition: service_healthy

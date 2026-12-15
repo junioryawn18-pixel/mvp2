@@ -16,8 +16,12 @@ containerized development.
 - Accepts departure and destination US airport identifiers (three-letter
   identifiers such as `ORD` are normalized to `KORD`).
 - Requests METAR and TAF data from the Aviation Weather Center (AWC).
-- Decodes selected METAR fields and compares them with editable personal
-  minimums.
+- Decodes selected METAR fields, checks observation age, and compares them with
+  editable personal minimums.
+- Evaluates the TAF groups that overlap the selected window (the window starts
+  when the briefing is requested).
+- Can calculate runway-based crosswind when an OurAirports runway CSV is
+  configured; otherwise it explicitly assumes worst-case crosswind.
 - Tracks flight review, medical, passenger, night, and instrument dates entered
   by the pilot.
 - Shows an overall verdict, reasons, warnings, raw reports, and per-airport
@@ -28,12 +32,14 @@ containerized development.
 The current implementation is intentionally incomplete and should not be
 treated as a dispatch or regulatory-compliance system:
 
-- TAF text is fetched and displayed, but forecast-period evaluation for the
-  selected window is not implemented.
-- Runway headings are not loaded. Crosswind uses a conservative worst-case
-  assumption based on the reported wind/gust rather than a runway calculation.
-- The API currently returns `UNKNOWN` for unavailable/unknown required
-  information; the product brief calls this `UNABLE TO ASSESS`.
+- The selected time window starts at request time; users cannot set a future
+  departure clock time or route-time profile.
+- Runway headings are optional and must be provided locally; if not configured,
+  crosswind uses the reported wind/gust peak as a worst-case assumption.
+- The API returns `UNABLE TO ASSESS` for an overall result containing unknown
+  data; individual checks still use `UNKNOWN`.
+- `CAVOK` visibility is treated as a lower bound and its ceiling is unknown,
+  because it cannot confirm an arbitrary pilot ceiling minimum.
 - Currency is entered manually. Rules are simplified and do not replace checking
   current FAA regulations or pilot records.
 - Cloud deployment, authentication, user separation, logbook import, and
@@ -70,6 +76,10 @@ volume.
 The Compose database credentials in [docker-compose.yml](./docker-compose.yml)
 are development-only values. Do not reuse them for a deployed database.
 
+To enable runway calculations in Compose, place the latest OurAirports
+`runways.csv` in `data/runways.csv`. That directory is mounted read-only and
+CSV files there are ignored by Git; the data is not bundled in the repository.
+
 ## Local development without Docker
 
 Install Python 3.12, Node.js 20, and npm. Open two terminals at the repository
@@ -102,6 +112,13 @@ launching Uvicorn, for example:
 
 ```powershell
 $env:DATABASE_URL = "sqlite:///./cleared.db"
+```
+
+For optional runway data, set `OURAIRPORTS_RUNWAYS_CSV` to an absolute path to
+the downloaded OurAirports `runways.csv` before starting the API:
+
+```powershell
+$env:OURAIRPORTS_RUNWAYS_CSV = (Resolve-Path ..\data\runways.csv).Path
 ```
 
 ### Terminal 2: frontend
@@ -179,10 +196,12 @@ Example briefing request:
 }
 ```
 
-`window_hours` accepts 1–12. Airport identifiers must be three or four letters;
-three-letter US identifiers are prefixed with `K`. A weather-service failure is
-returned as a briefing with `UNKNOWN` and an explanatory note, rather than a
-false `GO`. See [the API implementation](./backend/app/api.py) and
+`window_hours` accepts 1–12 and is evaluated from the time the request arrives.
+Airport identifiers must be three or four letters; three-letter US identifiers
+are prefixed with `K`. A weather-service failure is returned as a briefing with
+an `UNABLE TO ASSESS` overall verdict and an explanatory note, rather than a
+false `GO`. Individual detail items retain `UNKNOWN` statuses. See
+[the API implementation](./backend/app/api.py) and
 [schemas](./backend/app/schemas.py) for the exact response and validation
 details.
 
@@ -220,6 +239,17 @@ certification.
 - [Setup, use, and API operation](./docs/USAGE.md)
 - [Troubleshooting](./docs/TROUBLESHOOTING.md)
 - [AI-tool usage and review practices](./docs/AI-TOOLS.md)
+
+## Optional runway dataset
+
+The app does not download or bundle runway data. Download the OurAirports
+`runways.csv` dataset from [ourairports.com/data](https://ourairports.com/data/)
+and keep it at `data/runways.csv`. The API reads open runway-end true headings
+from `airport_ident`, `le_heading_degT`, and `he_heading_degT`. In Docker
+Compose, the data directory is mounted read-only at `/data`; in manual mode,
+set `OURAIRPORTS_RUNWAYS_CSV` to the file path. Verify dataset provenance and
+freshness yourself. If the file or an airport's runway headings are unavailable,
+the briefing shows that it is assuming worst-case crosswind.
 
 ## Deployment status
 

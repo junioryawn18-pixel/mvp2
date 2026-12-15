@@ -1,8 +1,9 @@
 # Troubleshooting
 
 Start by identifying the run mode (Docker Compose or manual), then check the
-service logs and health endpoint. Do not interpret an error, missing report, or
-`UNKNOWN` verdict as evidence that conditions are safe.
+service logs and health endpoint. Do not interpret an error, missing report,
+`UNKNOWN` check, or `UNABLE TO ASSESS` verdict as evidence that conditions are
+safe.
 
 ## Docker Compose
 
@@ -115,39 +116,50 @@ strictest status from either airport and required currency. Verify the raw
 METAR and your saved limits. Do not edit minimums simply to make the status
 change.
 
-### Result is `UNKNOWN`
+### Overall verdict is `UNABLE TO ASSESS`
 
 Possible causes include:
 
 - flight review or medical date not entered;
 - an applicable passenger, night, or instrument date is missing;
-- required METAR data is unavailable or not parsed;
-- the METAR is older than 90 minutes.
+- METAR/TAF data is unavailable, unparseable, or has no period overlapping the
+  selected window;
+- a METAR observation time is missing or older than 90 minutes;
+- the TAF does not cover the complete selected forecast window.
 
-Use an official source to verify missing information. The API currently names
-this `UNKNOWN`; user requirements call for “UNABLE TO ASSESS.”
+`UNABLE TO ASSESS` is the overall verdict label. Individual failed or
+incomplete weather/currency checks use `UNKNOWN`. Use official sources to
+verify missing information.
 
 ### Weather service returns no report or fails
 
-Check internet access and try the briefing again. The backend logs may show an
-AWC response or timeout. The API has a ten-second timeout per AWC call. An AWC
-failure returns a briefing with unknown weather and a note rather than a false
-`GO`. A successful HTTP status does not mean every observation was available.
+Check internet access and try the briefing again. The backend logs identify the
+airport and METAR/TAF request that failed. The four calls for two airports are
+made concurrently, each with a ten-second timeout. An AWC failure returns a
+briefing with unknown weather and a note rather than a false `GO`. A successful
+HTTP status does not mean every report was available.
 
 ### METAR/TAF looks different from the values
 
 Raw reports are included so the pilot can compare them. This decoder handles
-only selected common patterns. Unrecognized or missing elements must be treated
-cautiously. TAF is currently fetched/displayed only; forecast periods do not
-affect the verdict yet. The `window_hours` option is validated but not applied
-to TAF evaluation.
+selected common patterns, not the complete METAR/TAF standards. Unrecognized or
+missing elements must be treated cautiously. Only TAF periods that overlap
+request time through the selected window are evaluated; temporary/probability
+groups check only fields they state. The window does not accept a future planned
+departure time.
 
 ### Crosswind seems too conservative
 
-Runway headings are not loaded. The current implementation reports a worst-case
-assumption from the steady wind/gust peak instead of calculating wind across a
-selected runway. Check this independently against the runway in use and your
-aircraft limits.
+If runway headings are not configured, the current implementation reports a
+worst-case assumption from the steady wind/gust peak instead of calculating
+wind across a selected runway. To enable runway lookup, place OurAirports
+`runways.csv` at `data/runways.csv` for Compose or set
+`OURAIRPORTS_RUNWAYS_CSV` to an absolute path for manual mode. Check dataset
+freshness, runway selection, and aircraft limits independently.
+
+If the backend log says the runway CSV could not be read, verify the path,
+permissions, CSV header names, and that the file is mounted into the backend
+container at `/data/runways.csv`.
 
 ### Saving settings fails with `422`
 
@@ -174,6 +186,8 @@ npm run build
 
 Read the first reported Vite/JavaScript error. The CI workflow currently
 validates the production build; it does not run the frontend `lint` script.
+The `lint` script currently has no ESLint configuration file, so it is not a
+supported check yet.
 
 ### Backend lint or tests fail
 
@@ -186,7 +200,9 @@ python -m pytest -vv
 ```
 
 Compare with the Python 3.12 version used in GitHub Actions. A failed
-AWC-dependent integration call is not covered by the focused unit tests.
+test should include the first assertion failure and its traceback. The API
+tests mock AWC responses; they do not prove live AWC availability or complete
+aviation rule coverage.
 
 ### CI fails on GitHub
 

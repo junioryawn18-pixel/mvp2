@@ -56,7 +56,7 @@ backend/
     evaluation.py     Pure status and currency helpers
     models.py         SQLAlchemy Profile model
     schemas.py        Pydantic request/response validation
-    weather.py        ICAO normalization and METAR parsing
+    weather.py        ICAO normalization, METAR/TAF parsing, optional runway CSV
   tests/              Focused evaluation and parsing tests
 frontend/
   src/main.jsx        React briefing, results, and profile-settings screens
@@ -73,18 +73,25 @@ docker-compose.yml
    options to `POST /api/briefing`.
 2. Pydantic checks field types and the 1–12 hour window. The API normalizes
    three-letter US airport identifiers by adding `K`.
-3. For each airport, the API requests AWC METAR and TAF JSON, using a ten-second
-   timeout per request.
-4. If METAR data is missing or the service fails, the airport receives an
-   unknown status and a note. Otherwise the METAR raw text is decoded for
-   observation timestamp, wind, visibility, ceiling, and a basic flight
-   category.
-5. The API compares values with the saved profile and calculates currency
-   statuses for required items.
-6. The overall status is the highest severity among the available checks:
-   `GO`, `MARGINAL`, `UNKNOWN`, `NO-GO`.
-7. The JSON response includes reasons, warnings, airport detail, currency
-   detail, and the safety disclaimer. The UI presents these fields.
+3. The API requests METAR and TAF JSON for both airports concurrently, using a
+   ten-second timeout per request.
+4. If a METAR is missing or its request fails, its checks are unknown with a
+   visible reason. Otherwise the raw METAR is decoded for observation
+   timestamp, wind, visibility, sky/ceiling, and a basic flight category.
+5. TAF groups are parsed and only periods overlapping request time through the
+   selected 1–12-hour window are evaluated. Temporary/probability groups are
+   evaluated only for fields they explicitly report.
+6. If `OURAIRPORTS_RUNWAYS_CSV` points to a valid OurAirports `runways.csv`,
+   open runway-end true headings are used to find the runway end with the
+   lowest peak crosswind and report its headwind/tailwind. Missing runway data
+   or variable wind uses a worst-case crosswind assumption.
+7. The API compares weather with the saved profile, checks METAR age, and
+   calculates the required currency statuses.
+8. The overall result is the highest severity:
+   `GO`, `MARGINAL`, `UNKNOWN`, `NO-GO`. The public overall label for
+   `UNKNOWN` is `UNABLE TO ASSESS`.
+9. The JSON response includes reasons, warnings, airport checks, overlapping
+   TAF period details, currency details, and the safety disclaimer.
 
 AWC data is fetched at request time and is not persisted. The database contains
 only the single pilot's profile fields; it does not contain accounts or flight
@@ -115,28 +122,44 @@ startup; there are no Alembic migrations yet.
   values within the configured lower buffer are `MARGINAL`.
 - Missing required weather is `UNKNOWN`.
 - METARs older than 90 minutes contribute `UNKNOWN`.
+- Missing/unparseable observation times contribute `UNKNOWN`.
+- A selected window with missing TAF, unparsable TAF dates, or TAF coverage gaps
+  contributes `UNKNOWN`.
+- Only TAF forecast groups overlapping the request-time window are returned
+  and evaluated. `TEMPO`, `BECMG`, and `PROB` groups check only their stated
+  fields; prevailing groups also need the required weather fields to be
+  reported.
+- Crosswind uses the peak of steady wind and reported gust. When a runway CSV
+  is configured, the candidate runway end with the lowest peak crosswind is
+  selected. Otherwise or with variable wind, the peak is assumed as
+  worst-case crosswind.
 - Required unset currency is `UNKNOWN`; expired required currency is `NO-GO`;
   currency expiring within 30 days is a warning.
 - Passenger, night, and instrument currency are conditional on request options.
   Flight review and medical are always checked.
 
 `evaluation.py` intentionally contains no database, network, or current-clock
-access. The API supplies current dates and the values to evaluate.
+access. The API supplies current dates and the values to evaluate. The overall
+severity ranking is internal; the API translates aggregate `UNKNOWN` to the
+public label `UNABLE TO ASSESS`.
 
 ## Boundaries and limitations
 
 This implementation is a prototype, not an aviation decision authority:
 
-- The selected `window_hours` is validated but is not yet applied to TAF
-  forecast groups. TAF is displayed as raw text only.
-- Runway data is not loaded, so no runway-end/headwind calculation occurs.
-  Crosswind uses a conservative peak-wind assumption and reports that
-  limitation.
+- A forecast window starts when the briefing request is received. The request
+  does not accept a planned takeoff timestamp or route segment times.
+- Runway data is optional and is not included in the repository. Without a
+  valid local dataset, runway-based wind is not calculated and the UI surfaces
+  the worst-case assumption.
 - METAR decoding is a small parser, not a complete METAR standard
   implementation. New or unusual formats can yield unknown or incorrect
-  decoded values; compare with the raw report.
-- `UNKNOWN` is currently the API label where the product requirements call for
-  “UNABLE TO ASSESS.”
+  decoded values; compare with the raw report. `CAVOK` visibility is treated as
+  a lower bound and ceiling is unknown because CAVOK cannot establish any
+  arbitrary personal ceiling minimum.
+- The UI displays overall unknown results as `UNABLE TO ASSESS`; the API
+  returns that exact string for the aggregate verdict while retaining
+  `UNKNOWN` for individual checks.
 - Currency rules are simplified and manually entered; no logbook, certificate
   class, age-based medical calculation, or non-US regulatory support exists.
 - There is no authentication, authorization, CSRF strategy, rate limiting, or
@@ -146,8 +169,9 @@ This implementation is a prototype, not an aviation decision authority:
 
 ## Extension points
 
-Add TAF group parsing and time-window filtering in a dedicated weather module,
-then feed only the stated forecast fields into pure evaluation functions.
-Runway-aware crosswind should use a verified runway dataset and true headings
-consistent with AWC wind directions. Persistent schema evolution should use
-migrations before adding profile fields or multi-user storage.
+TAF parsing and optional runway lookup are implemented in `weather.py`; keep
+their pure parsing/calculation boundaries separate from HTTP and persistence.
+Future work includes planned-departure-time and route-segment weather, using a
+verified runway dataset and true headings consistent with AWC wind directions.
+Persistent schema evolution should use migrations before adding profile fields
+or multi-user storage.
